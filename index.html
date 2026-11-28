@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#10131b" />
+    <title>SignMotion Studio</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#"><span class="brand-mark">S</span><span>SignMotion <b>Studio</b></span></a>
+        <div class="top-meta"><span class="live-dot"></span> LOCAL 3D WORKSPACE <span class="top-sep">/</span> MIXAMO FBX</div>
+        <a class="source-link" href="https://github.com/StudioGalt/Sign-Language-Mocap-Archive" target="_blank" rel="noreferrer">Mocap archive ↗</a>
+      </header>
+      <main class="layout">
+        <aside class="sidebar">
+          <div class="eyebrow">WORKSPACE</div>
+          <h1>Build a signing avatar.</h1>
+          <p class="intro">Bring your character, add motion from the Studio Galt archive, and preview it in 3D.</p>
+          <section class="step-card active-step">
+            <div class="step-heading"><span class="step-num">01</span><div><h2>Character model</h2><small>Upload your Mixamo rig</small></div><span class="step-status" id="modelStatus">EMPTY</span></div>
+            <label class="upload-zone" for="modelFile"><span class="upload-icon">＋</span><strong>Choose character FBX</strong><small>Drop a .fbx file here or browse</small></label>
+            <input id="modelFile" type="file" accept=".fbx,application/octet-stream" hidden />
+            <div class="file-row hidden" id="modelFileRow"><span class="file-icon">3D</span><span id="modelFileName" class="file-name"></span><button class="text-button" id="removeModel" title="Remove model">×</button></div>
+          </section>
+          <section class="step-card">
+            <div class="step-heading"><span class="step-num">02</span><div><h2>Sign animation</h2><small>Choose an archive clip or upload FBX</small></div></div>
+            <div class="tabs"><button class="tab active" data-tab="archive">Archive</button><button class="tab" data-tab="upload">Upload FBX</button></div>
+            <div id="archivePanel" class="tab-panel">
+              <div class="search-wrap"><span>⌕</span><input id="signSearch" type="search" placeholder="Search signs (e.g. hello)" /></div>
+              <div class="archive-note"><span class="info-dot">i</span><span>Search the archive catalog. Import the Mixamo FBX for a selected sign.</span></div>
+              <div id="archiveResults" class="archive-results"><div class="empty-list">Loading sign catalog…</div></div>
+              <div class="archive-foot"><span id="catalogCount">Connecting to catalog</span><a href="https://huggingface.co/datasets/StudioGaltMocap/sign-language-mocap-archive" target="_blank" rel="noreferrer">Dataset details ↗</a></div>
+            </div>
+            <div id="uploadPanel" class="tab-panel hidden">
+              <label class="upload-zone compact" for="animationFile"><span class="upload-icon">＋</span><strong>Choose animation FBX</strong><small>Mixamo-compatible, no mesh preferred</small></label>
+              <input id="animationFile" type="file" accept=".fbx,application/octet-stream" hidden />
+              <div class="archive-note"><span class="info-dot">i</span><span>Use the archive’s Mixamo export, or an FBX animation sharing the character’s Mixamo bone names.</span></div>
+            </div>
+            <div id="animationList" class="animation-list"><div class="empty-list">No animation loaded yet.</div></div>
+          </section>
+          <section class="step-card controls-card">
+            <div class="step-heading"><span class="step-num">03</span><div><h2>Playback</h2><small>Control the selected motion</small></div></div>
+            <div class="playback-row"><button class="play-button" id="playButton" disabled>▶</button><button class="secondary-button" id="stopButton" disabled>■</button><label class="loop-control"><input id="loopToggle" type="checkbox" checked /> Loop</label><span id="playState" class="play-state">READY</span></div>
+            <div class="slider-row"><span>00:00</span><input id="timeSlider" type="range" min="0" max="1000" value="0" disabled /><span id="duration">00:00</span></div>
+            <div class="speed-row"><label for="speedSelect">Speed</label><select id="speedSelect"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></div>
+          </section>
+          <div class="sidebar-footer"><span>Runs in your browser · Files stay on your device</span><span class="privacy-lock">◇ PRIVATE BY DEFAULT</span></div>
+        </aside>
+        <section class="viewer-column">
+          <div class="viewer-toolbar"><div><span class="eyebrow">3D PREVIEW</span><h2>Avatar stage</h2></div><div class="viewer-actions"><button id="resetCamera" class="icon-button" title="Reset camera">⟳</button><button id="gridToggle" class="icon-button active" title="Toggle grid">▦</button><button id="fullscreen" class="icon-button" title="Fullscreen">⛶</button></div></div>
+          <div class="viewport" id="viewport"><div class="stage-label"><span class="live-dot"></span> LIVE VIEWPORT <span class="stage-divider">|</span> PERSPECTIVE</div><div id="canvasHost"></div><div id="emptyStage" class="empty-stage"><div class="avatar-placeholder"><div class="placeholder-head"></div><div class="placeholder-body"></div><div class="placeholder-arm left"></div><div class="placeholder-arm right"></div></div><h3>Your avatar appears here</h3><p>Upload a Mixamo FBX character to begin</p></div><div class="viewport-hint">DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM <span>·</span> RIGHT-DRAG TO PAN</div><div id="loadingOverlay" class="loading-overlay hidden"><div class="spinner"></div><span id="loadingText">Loading model…</span></div></div>
+          <div class="bottom-info"><div class="info-block"><span class="eyebrow">ACTIVE CHARACTER</span><strong id="activeCharacter">No model loaded</strong></div><div class="info-block"><span class="eyebrow">ACTIVE ANIMATION</span><strong id="activeAnimation">None selected</strong></div><div class="info-block"><span class="eyebrow">SKELETON STATUS</span><strong id="skeletonStatus" class="status-muted">Waiting for model</strong></div></div>
+          <div class="notice"><span class="notice-icon">ⓘ</span><p><b>Humanoid retargeting</b> — Mixamo body and finger bones are detected automatically. The source and character must both contain the required Mixamo humanoid bones; facial expressions and root motion are not transferred.</p></div>
+        </section>
+      </main>
+      <footer class="footer"><span>SignMotion Studio <span class="muted">· Prototype</span></span><span>Motion data: Studio Galt · CC0 1.0 <span class="muted">(see archive license)</span></span></footer>
+      <div id="toast" class="toast"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
