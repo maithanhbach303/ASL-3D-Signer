@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { createHumanoidAvatar, retargetHumanoidClip, type HumanoidAvatar } from './humanoid.js';
-// @ts-ignore -- CSS imports are handled by Vite, whose ambient types are not declared in this project.
+import { buildHumanoidRig, retargetClip, type HumanoidRig } from './humanoid';
+// @ts-ignore CSS is loaded by the bundler, not TypeScript.
 import './style.css';
 
-type LoadedAnimation = { name: string; clip: THREE.AnimationClip; source: string; avatar: HumanoidAvatar };
+type LoadedAnimation = { name: string; clip: THREE.AnimationClip; source: string; rig: HumanoidRig };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const host = $('canvasHost');
 const scene = new THREE.Scene();
@@ -27,7 +27,7 @@ const grid = new THREE.GridHelper(10, 20, 0x536147, 0x303a49); (grid.material as
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: .18 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -.015; floor.receiveShadow = true; scene.add(floor);
 const loader = new FBXLoader();
 let character: THREE.Group | null = null;
-let characterAvatar: HumanoidAvatar | null = null;
+let characterRig: HumanoidRig | null = null;
 let mixer: THREE.AnimationMixer | null = null;
 let activeAction: THREE.AnimationAction | null = null;
 let activeClip: THREE.AnimationClip | null = null;
@@ -59,24 +59,23 @@ async function loadCharacter(file: File) {
     if (character) { scene.remove(character); disposeObject(character); }
     clearPlayback(); animations = []; renderAnimationList();
     object.traverse(o => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; if (Array.isArray(mesh.material)) mesh.material.forEach(m => { m.side = THREE.DoubleSide; }); else if (mesh.material) mesh.material.side = THREE.DoubleSide; } });
-    character = object; characterAvatar = createHumanoidAvatar(object); scene.add(object); fitCamera(object); mixer = new THREE.AnimationMixer(object); currentModelName = file.name;
+    character = object; scene.add(object); fitCamera(object); characterRig = buildHumanoidRig(object); mixer = new THREE.AnimationMixer(object); currentModelName = file.name;
     $('modelStatus').textContent = 'LOADED'; $('modelStatus').style.color = '#b9ef7e'; $('modelFileRow').classList.remove('hidden'); $('modelFileName').textContent = file.name;
-    $('emptyStage').classList.add('hidden'); $('activeCharacter').textContent = file.name;
-    $('skeletonStatus').textContent = characterAvatar.isValid ? `Mixamo humanoid · ${characterAvatar.bones.size} mapped` : `Humanoid incomplete · ${characterAvatar.missingRequired.length} required bones missing`;
-    $('skeletonStatus').classList.toggle('status-muted', !characterAvatar.isValid);
-    $('playButton').removeAttribute('disabled'); $('stopButton').removeAttribute('disabled');
+    $('emptyStage').classList.add('hidden'); $('activeCharacter').textContent = file.name; const rig = buildHumanoidRig(object); $('skeletonStatus').textContent = `${countBones(object)} bones · ${rig.bones.size} humanoid joints`; $('skeletonStatus').classList.remove('status-muted');
+    $('playButton').removeAttribute('disabled');
     if (object.animations?.length) { object.animations.forEach(c => addAnimation(c, `${file.name} (embedded)`, object)); }
-    showToast(characterAvatar.isValid ? 'Mixamo humanoid loaded successfully' : 'Character loaded, but its Mixamo humanoid skeleton is incomplete');
+    showToast('Character loaded successfully');
   } catch (err) { console.error(err); showToast('Could not load FBX. Check that it is a valid FBX file.'); }
   finally { setLoading(false); }
 }
+function countBones(root: THREE.Object3D) { let n = 0; root.traverse(o => { if ((o as THREE.Bone).isBone) n++; }); return n; }
 async function loadAnimationFile(file: File) {
   setLoading(true, `Loading ${file.name}…`);
   try { const url = URL.createObjectURL(file); const object = await loader.loadAsync(url); URL.revokeObjectURL(url); if (!object.animations.length) throw new Error('No animation tracks found'); object.animations.forEach(clip => addAnimation(clip, file.name, object)); showToast(`Loaded ${object.animations.length} animation clip(s)`); }
   catch (err) { console.error(err); showToast('Could not read animation FBX.'); }
   finally { setLoading(false); }
 }
-function addAnimation(clip: THREE.AnimationClip, source: string, sourceRig: THREE.Object3D) { const name = clip.name && clip.name !== 'Take 001' ? clip.name : source.replace(/\.fbx$/i, ''); animations.push({ name, clip, source, avatar: createHumanoidAvatar(sourceRig) }); renderAnimationList(); if (character && !activeClip) selectAnimation(animations.length - 1); }
+function addAnimation(clip: THREE.AnimationClip, source: string, rigRoot: THREE.Object3D) { const name = clip.name && clip.name !== 'Take 001' ? clip.name : source.replace(/\.fbx$/i, ''); animations.push({ name, clip, source, rig: buildHumanoidRig(rigRoot) }); renderAnimationList(); if (character && !activeClip) selectAnimation(animations.length - 1); }
 function renderAnimationList() {
   const root = $('animationList'); root.innerHTML = '';
   if (!animations.length) { root.innerHTML = '<div class="empty-list">No animation loaded yet.</div>'; return; }
@@ -84,53 +83,19 @@ function renderAnimationList() {
 }
 function selectAnimation(index: number) {
   if (!character || !mixer) { showToast('Upload a character first'); return; }
-  const item = animations[index]; if (!item) return;
-  if (!characterAvatar?.isValid) {
-    showToast('Character is missing required Mixamo humanoid bones.');
-    return;
-  }
-  if (!item.avatar.isValid) {
-    showToast('Animation FBX is missing required Mixamo humanoid bones.');
-    return;
-  }
+  const item = animations[index]; if (!item || !characterRig) return;
+  const clip = retargetClip(item.clip, item.rig, characterRig);
+  if (!clip.tracks.length) { showToast('No matching humanoid joints found. Check that both FBX files contain a compatible humanoid rig.'); return; }
   clearPlayback();
-  let clip: THREE.AnimationClip;
-  try { clip = retargetHumanoidClip(item.clip, item.avatar, characterAvatar); }
-  catch (err) { console.error(err); showToast('Could not retarget this animation to the character.'); return; }
-  activeClip = item.clip;
-  activeAction = mixer.clipAction(clip);
-  activeAction.reset();
-  activeAction.enabled = true;
-  activeAction.setEffectiveTimeScale(1);
-  activeAction.setEffectiveWeight(1);
-  activeAction.setLoop(($('loopToggle') as HTMLInputElement).checked ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-  activeAction.clampWhenFinished = true;
-  activeAction.play();
-  mixer.update(0);
-  isPlaying = true;
-  $('playButton').textContent = 'Ⅱ';
-  $('playButton').removeAttribute('disabled');
-  $('stopButton').removeAttribute('disabled');
-  $('playState').textContent = 'PLAYING';
-  $('timeSlider').removeAttribute('disabled');
-  ($('timeSlider') as HTMLInputElement).value = '0';
-  $('duration').textContent = formatTime(clip.duration);
-  $('activeAnimation').textContent = item.name;
-  renderAnimationList();
-  const mapped = Number((clip as THREE.AnimationClip & { userData?: { mappedBoneTracks?: number } }).userData?.mappedBoneTracks || 0);
-  if (!mapped) {
-    console.warn('No animation tracks mapped. Source track names:', item.clip.tracks.map(t => t.name));
-    console.warn('Target humanoid bones:', [...characterAvatar.bones.keys()]);
-    showToast('No humanoid animation tracks were mapped.');
-  } else {
-    console.info(`Retargeted ${mapped}/${item.clip.tracks.length} tracks from ${item.source}`);
-    showToast(`Playing ${item.name} · ${mapped} bone tracks mapped`);
-  }
+  activeClip = clip;
+  activeAction = mixer.clipAction(clip); activeAction.reset(); activeAction.setLoop(($('loopToggle') as HTMLInputElement).checked ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); activeAction.clampWhenFinished = true; activeAction.play(); isPlaying = true;
+  $('playButton').textContent = 'Ⅱ'; $('playState').textContent = 'PLAYING'; $('timeSlider').removeAttribute('disabled'); ($('timeSlider') as HTMLInputElement).value = '0'; $('duration').textContent = formatTime(clip.duration); $('activeAnimation').textContent = item.name; renderAnimationList();
+  showToast(`Playing ${item.name} · ${clip.tracks.length} humanoid tracks retargeted`);
 }
 function updateTimeline() { if (!activeAction || !activeClip || isScrubbing) return; const t = Math.min(activeAction.time, activeClip.duration); ($('timeSlider') as HTMLInputElement).value = String(Math.round(t / Math.max(activeClip.duration, .001) * 1000)); const elapsed = $('timeSlider').parentElement?.querySelector('span'); if (elapsed) elapsed.textContent = formatTime(t); }
 $('modelFile').addEventListener('change', e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) loadCharacter(f); (e.target as HTMLInputElement).value = ''; });
 $('animationFile').addEventListener('change', e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) loadAnimationFile(f); (e.target as HTMLInputElement).value = ''; });
-$('removeModel').addEventListener('click', () => { if (character) { scene.remove(character); disposeObject(character); character = null; characterAvatar = null; mixer = null; } clearPlayback(); animations = []; renderAnimationList(); $('modelFileRow').classList.add('hidden'); $('modelStatus').textContent = 'EMPTY'; $('modelStatus').style.color = ''; $('emptyStage').classList.remove('hidden'); $('activeCharacter').textContent = 'No model loaded'; $('activeAnimation').textContent = 'None selected'; $('skeletonStatus').textContent = 'Waiting for model'; $('skeletonStatus').classList.add('status-muted'); $('playButton').setAttribute('disabled', ''); $('stopButton').setAttribute('disabled', ''); });
+$('removeModel').addEventListener('click', () => { if (character) { scene.remove(character); disposeObject(character); character = null; characterRig = null; mixer = null; } clearPlayback(); animations = []; renderAnimationList(); $('modelFileRow').classList.add('hidden'); $('modelStatus').textContent = 'EMPTY'; $('modelStatus').style.color = ''; $('emptyStage').classList.remove('hidden'); $('activeCharacter').textContent = 'No model loaded'; $('activeAnimation').textContent = 'None selected'; $('skeletonStatus').textContent = 'Waiting for model'; $('skeletonStatus').classList.add('status-muted'); $('playButton').setAttribute('disabled', ''); });
 $('playButton').addEventListener('click', () => { if (!activeAction) { if (animations.length) selectAnimation(0); return; } isPlaying = !isPlaying; if (isPlaying) activeAction.paused = false; else activeAction.paused = true; $('playButton').textContent = isPlaying ? 'Ⅱ' : '▶'; $('playState').textContent = isPlaying ? 'PLAYING' : 'PAUSED'; });
 $('stopButton').addEventListener('click', () => { if (!activeAction) return; activeAction.stop(); activeAction.reset(); activeAction.play(); activeAction.paused = true; isPlaying = false; $('playButton').textContent = '▶'; $('playState').textContent = 'STOPPED'; });
 $('timeSlider').addEventListener('input', e => { if (!activeAction || !activeClip) return; isScrubbing = true; activeAction.time = Number((e.target as HTMLInputElement).value) / 1000 * activeClip.duration; mixer?.update(0); const elapsed = $('timeSlider').parentElement?.querySelector('span'); if (elapsed) elapsed.textContent = formatTime(activeAction.time); });

@@ -1,200 +1,167 @@
 import * as THREE from 'three';
-import { clone as cloneSkeleton, retargetClip as retargetSkeletonClip } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-type HumanoidSide = 'left' | 'right';
-type HumanoidFinger = 'Thumb' | 'Index' | 'Middle' | 'Ring' | 'Pinky';
-type HumanoidSegment = 1 | 2 | 3;
-export type HumanoidBoneKey =
-  | 'hips' | 'spine' | 'chest' | 'upperChest' | 'neck' | 'head'
-  | 'leftShoulder' | 'leftUpperArm' | 'leftLowerArm' | 'leftHand'
-  | 'rightShoulder' | 'rightUpperArm' | 'rightLowerArm' | 'rightHand'
-  | 'leftUpperLeg' | 'leftLowerLeg' | 'leftFoot' | 'leftToes'
-  | 'rightUpperLeg' | 'rightLowerLeg' | 'rightFoot' | 'rightToes'
-  | `${HumanoidSide}${HumanoidFinger}${HumanoidSegment}`;
-
-const HUMANOID_ALIASES: Record<string, HumanoidBoneKey> = {
-  hips: 'hips',
-  spine: 'spine',
-  spine1: 'chest',
-  chest: 'chest',
-  spine2: 'upperChest',
-  upperchest: 'upperChest',
-  neck: 'neck',
-  head: 'head',
-  leftshoulder: 'leftShoulder',
-  leftarm: 'leftUpperArm',
-  leftupperarm: 'leftUpperArm',
-  leftforearm: 'leftLowerArm',
-  leftlowerarm: 'leftLowerArm',
-  lefthand: 'leftHand',
-  rightshoulder: 'rightShoulder',
-  rightarm: 'rightUpperArm',
-  rightupperarm: 'rightUpperArm',
-  rightforearm: 'rightLowerArm',
-  rightlowerarm: 'rightLowerArm',
-  righthand: 'rightHand',
-  leftupleg: 'leftUpperLeg',
-  leftupperleg: 'leftUpperLeg',
-  leftleg: 'leftLowerLeg',
-  leftlowerleg: 'leftLowerLeg',
-  leftfoot: 'leftFoot',
-  lefttoebase: 'leftToes',
-  lefttoes: 'leftToes',
-  rightupleg: 'rightUpperLeg',
-  rightupperleg: 'rightUpperLeg',
-  rightleg: 'rightLowerLeg',
-  rightlowerleg: 'rightLowerLeg',
-  rightfoot: 'rightFoot',
-  righttoebase: 'rightToes',
-  righttoes: 'rightToes'
+export type BoneRest = {
+  name: string;
+  quaternion: THREE.Quaternion;
+  position: THREE.Vector3;
+  parentWorldQuaternion: THREE.Quaternion;
 };
 
-const REQUIRED_BONES: HumanoidBoneKey[] = [
-  'hips', 'spine', 'head',
-  'leftUpperArm', 'leftLowerArm', 'leftHand',
-  'rightUpperArm', 'rightLowerArm', 'rightHand',
-  'leftUpperLeg', 'leftLowerLeg', 'leftFoot',
-  'rightUpperLeg', 'rightLowerLeg', 'rightFoot'
-];
+export type HumanoidRig = {
+  bones: Map<string, BoneRest>;
+  height: number;
+};
 
-for (const side of ['left', 'right'] as const) {
-  for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const) {
-    for (const segment of [1, 2, 3] as const) {
-      const key = `${side}${finger}${segment}` as HumanoidBoneKey;
-      const mixamoName = `${side}hand${finger.toLowerCase()}${segment}`;
-      HUMANOID_ALIASES[mixamoName] = key;
-      HUMANOID_ALIASES[`${side}${finger.toLowerCase()}${segment}`] = key;
-    }
+export function humanoidRole(name: string): string | null {
+  let compact = (name.split(/[|:/]/).pop() || name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+  compact = compact.replace(/^(mixamorig\d*|armature\d*|skeleton\d*|jbip\d*|bip\d*|def|org|mch|bone\d*|ccbase|jnt)/, '');
+  compact = compact.replace(/^0+/, '');
+
+  let side = '';
+  if (compact.startsWith('left')) {
+    side = 'left';
+    compact = compact.slice(4);
+  } else if (compact.startsWith('right')) {
+    side = 'right';
+    compact = compact.slice(5);
+  } else if (compact.startsWith('l')) {
+    side = 'left';
+    compact = compact.slice(1);
+  } else if (compact.startsWith('r')) {
+    side = 'right';
+    compact = compact.slice(1);
   }
+
+  const bone = compact;
+  if (/^(hips?|pelvis)$/.test(bone)) return 'hips';
+  if (/^spine(?:0|01)?$/.test(bone)) return 'spine';
+  if (/^spine1$/.test(bone) || /^spine02$/.test(bone) || /^chest$/.test(bone)) return 'chest';
+  if (/^spine2$/.test(bone) || /^spine03$/.test(bone) || /^upperchest$/.test(bone)) return 'upperChest';
+  if (/^neck\d*$/.test(bone)) return 'neck';
+  if (/^head$/.test(bone)) return 'head';
+  if (/^(shoulder|clavicle)$/.test(bone)) return side ? `${side}Shoulder` : null;
+  if (/^(upperarm|arm)$/.test(bone)) return side ? `${side}UpperArm` : null;
+  if (/^(lowerarm|forearm)$/.test(bone)) return side ? `${side}LowerArm` : null;
+  if (/^hand$/.test(bone)) return side ? `${side}Hand` : null;
+  if (/^(upleg|upperleg|thigh)$/.test(bone)) return side ? `${side}UpperLeg` : null;
+  if (/^(lowerleg|leg|calf|shin)$/.test(bone)) return side ? `${side}LowerLeg` : null;
+  if (/^foot$/.test(bone)) return side ? `${side}Foot` : null;
+  if (/^(toe|toebase|toes)$/.test(bone)) return side ? `${side}Toes` : null;
+
+  const finger = bone.match(/^(?:hand)?(thumb|index|middle|ring|pinky|little)(?:finger)?0?([123])$/);
+  if (finger && side) {
+    const fingerName = finger[1] === 'little'
+      ? 'Pinky'
+      : finger[1][0].toUpperCase() + finger[1].slice(1);
+    return `${side}${fingerName}${finger[2]}`;
+  }
+
+  return null;
 }
 
-export type HumanoidAvatar = {
-  root: THREE.Object3D;
-  bones: Map<HumanoidBoneKey, THREE.Bone>;
-  missingRequired: HumanoidBoneKey[];
-  isValid: boolean;
-};
-
-export function normalBoneName(name: string) {
-  return name.toLowerCase()
-    .replace(/^mixamorig\d*:?/, '')
-    .replace(/[^a-z0-9]/g, '');
-}
-
-function isMixamoBone(name: string) {
-  return /^mixamorig\d*:?/i.test(name);
-}
-
-function humanoidKey(name: string) {
-  if (!isMixamoBone(name)) return undefined;
-  return HUMANOID_ALIASES[normalBoneName(name)];
-}
-
-export function createHumanoidAvatar(root: THREE.Object3D): HumanoidAvatar {
-  const bones = new Map<HumanoidBoneKey, THREE.Bone>();
+export function buildHumanoidRig(root: THREE.Object3D): HumanoidRig {
+  root.updateMatrixWorld(true);
+  const bones = new Map<string, BoneRest>();
 
   root.traverse(object => {
     const bone = object as THREE.Bone;
     if (!bone.isBone) return;
 
-    const key = humanoidKey(bone.name);
-    if (key && !bones.has(key)) bones.set(key, bone);
+    const role = humanoidRole(bone.name);
+    if (!role || bones.has(role)) return;
+
+    const parentWorldQuaternion = bone.parent?.getWorldQuaternion(new THREE.Quaternion())
+      ?? new THREE.Quaternion();
+    bones.set(role, {
+      name: bone.name,
+      quaternion: bone.quaternion.clone(),
+      position: bone.position.clone(),
+      parentWorldQuaternion,
+    });
   });
 
-  const missingRequired = REQUIRED_BONES.filter(key => !bones.has(key));
-  return { root, bones, missingRequired, isValid: missingRequired.length === 0 };
+  const bounds = new THREE.Box3().setFromObject(root);
+  return { bones, height: Math.max(bounds.getSize(new THREE.Vector3()).y, 0.001) };
 }
 
-export function retargetHumanoidClip(
-  clip: THREE.AnimationClip,
-  sourceAvatar: HumanoidAvatar,
-  targetAvatar: HumanoidAvatar
+export function retargetClip(
+  source: THREE.AnimationClip,
+  sourceRig: HumanoidRig,
+  targetRig: HumanoidRig,
 ): THREE.AnimationClip {
-  if (!sourceAvatar.isValid || !targetAvatar.isValid) {
-    throw new Error('Both FBX files must contain a complete Mixamo humanoid skeleton.');
-  }
-
-  const sourceCopy = sourceAvatar.root.clone(true);
-  const sourceBones: THREE.Bone[] = [];
-  sourceCopy.traverse(object => {
-    if ((object as THREE.Bone).isBone) sourceBones.push(object as THREE.Bone);
-  });
-
-  const sourceNames = new Map<string, string>();
-  const sourceHumanoidBones = new Map<HumanoidBoneKey, THREE.Bone>();
-  for (const bone of sourceBones) {
-    const name = normalBoneName(bone.name);
-    if (!sourceNames.has(name)) sourceNames.set(name, bone.name);
-    const key = humanoidKey(bone.name);
-    if (key && !sourceHumanoidBones.has(key)) sourceHumanoidBones.set(key, bone);
-  }
-
-  const sourceTracks = clip.tracks.flatMap(original => {
-    const match = original.name.match(/(?:\.bones\[([^\]]+)\]|(?:^|\.)([^.[\]]+))\.(position|quaternion|scale)$/i);
-    if (!match) return [];
-
-    const sourceBone = sourceNames.get(normalBoneName(match[1] || match[2]));
-    if (!sourceBone) return [];
-
-    const track = original.clone();
-    track.name = `${sourceBone}.${match[3].toLowerCase()}`;
-    return [track];
-  });
-
-  const targetCopy = cloneSkeleton(targetAvatar.root);
-  let targetMesh: THREE.SkinnedMesh | null = null;
-  targetCopy.traverse(object => {
-    if ((object as THREE.SkinnedMesh).isSkinnedMesh && !targetMesh) targetMesh = object as THREE.SkinnedMesh;
-  });
-  if (!targetMesh) throw new Error('The character model has no skinned mesh to retarget.');
-
-  sourceCopy.updateMatrixWorld(true);
-  targetCopy.updateMatrixWorld(true);
-  const targetAvatarCopy = createHumanoidAvatar(targetCopy);
-  const localOffsets: Record<string, THREE.Matrix4> = {};
-  for (const [key, targetBone] of targetAvatarCopy.bones) {
-    const sourceBone = sourceHumanoidBones.get(key);
-    if (!sourceBone) continue;
-
-    const sourceRest = sourceBone.getWorldQuaternion(new THREE.Quaternion());
-    const targetRest = targetBone.getWorldQuaternion(new THREE.Quaternion());
-    const correction = sourceRest.invert().multiply(targetRest);
-    localOffsets[targetBone.name] = new THREE.Matrix4().makeRotationFromQuaternion(correction);
-  }
-
-  const retargetOptions = {
-    getBoneName: (bone: THREE.Bone) => {
-      const key = humanoidKey(bone.name);
-      return key ? sourceAvatar.bones.get(key)?.name || '' : '';
-    },
-    localOffsets
-  };
-  const retargeted = retargetSkeletonClip(
-    targetMesh,
-    new THREE.Skeleton(sourceBones),
-    new THREE.AnimationClip(clip.name, clip.duration, sourceTracks),
-    retargetOptions
-  );
-
+  const scale = targetRig.height / sourceRig.height;
   const tracks: THREE.KeyframeTrack[] = [];
-  for (const track of retargeted.tracks) {
-    if (!track.name.endsWith('.quaternion')) continue;
-    const start = track.name.indexOf('[');
-    const end = track.name.indexOf(']');
-    if (start < 0 || end < 0) continue;
 
-    const targetKey = humanoidKey(track.name.slice(start + 1, end));
-    const targetBone = targetKey ? targetAvatar.bones.get(targetKey) : undefined;
-    if (!targetBone) continue;
+  for (const original of source.tracks) {
+    const propertyMatch = original.name.match(/^(.*)\.(position|quaternion|scale)$/i);
+    if (!propertyMatch) continue;
 
-    track.name = `${targetBone.name}.quaternion`;
-    tracks.push(track);
+    const boneTrackName = propertyMatch[1].match(/^\.?bones\[([^\]]+)\]$/i)?.[1]
+      ?? propertyMatch[1];
+    const sourceRole = humanoidRole(boneTrackName);
+    if (!sourceRole) continue;
+
+    const sourceBone = sourceRig.bones.get(sourceRole);
+    const targetBone = targetRig.bones.get(sourceRole);
+    const property = propertyMatch[2].toLowerCase();
+    if (!sourceBone || !targetBone || property === 'scale'
+      || (property === 'position' && sourceRole !== 'hips')) continue;
+
+    const sourceToTarget = targetBone.parentWorldQuaternion.clone()
+      .invert()
+      .multiply(sourceBone.parentWorldQuaternion);
+
+    if (property === 'quaternion') {
+      const values = new Float32Array(original.values.length);
+      const inverseSourceRest = sourceBone.quaternion.clone().invert();
+      const inverseBasis = sourceToTarget.clone().invert();
+
+      for (let i = 0; i < original.values.length; i += 4) {
+        const animated = new THREE.Quaternion(
+          original.values[i],
+          original.values[i + 1],
+          original.values[i + 2],
+          original.values[i + 3],
+        );
+        const delta = inverseSourceRest.clone().multiply(animated);
+        const converted = sourceToTarget.clone().multiply(delta).multiply(inverseBasis);
+        const result = targetBone.quaternion.clone().multiply(converted).normalize();
+        values.set([result.x, result.y, result.z, result.w], i);
+      }
+
+      tracks.push(new THREE.QuaternionKeyframeTrack(
+        `${targetBone.name}.quaternion`,
+        original.times,
+        values,
+        original.getInterpolation(),
+      ));
+    } else {
+      const values = new Float32Array(original.values.length);
+
+      for (let i = 0; i < original.values.length; i += 3) {
+        const displacement = new THREE.Vector3(
+          original.values[i] - sourceBone.position.x,
+          original.values[i + 1] - sourceBone.position.y,
+          original.values[i + 2] - sourceBone.position.z,
+        ).applyQuaternion(sourceToTarget).multiplyScalar(scale);
+        const result = targetBone.position.clone().add(displacement);
+        values.set([result.x, result.y, result.z], i);
+      }
+
+      tracks.push(new THREE.VectorKeyframeTrack(
+        `${targetBone.name}.position`,
+        original.times,
+        values,
+        original.getInterpolation(),
+      ));
+    }
   }
 
-  const result = new THREE.AnimationClip(clip.name || 'Sign animation', clip.duration, tracks);
-  (result as THREE.AnimationClip & { userData?: Record<string, unknown> }).userData = {
-    mappedBoneTracks: tracks.length,
-    totalTracks: clip.tracks.length
-  };
-  return result;
+  return new THREE.AnimationClip(
+    source.name || 'Sign animation',
+    source.duration,
+    tracks,
+  );
 }
