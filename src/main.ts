@@ -104,50 +104,7 @@ $('loopToggle').addEventListener('change', () => { if (activeAction) activeActio
 $('resetCamera').addEventListener('click', () => { if (character) fitCamera(character); else { camera.position.set(3.4, 2.1, 5.2); controls.target.set(0, 1, 0); controls.update(); } });
 $('gridToggle').addEventListener('click', () => { grid.visible = !grid.visible; $('gridToggle').classList.toggle('active', grid.visible); });
 $('fullscreen').addEventListener('click', () => { const el = $('viewport'); if (!document.fullscreenElement) el.requestFullscreen?.(); else document.exitFullscreen?.(); });
-for (const tab of document.querySelectorAll<HTMLButtonElement>('.tab')) tab.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(t => t.classList.remove('active')); tab.classList.add('active'); const archive = tab.dataset.tab === 'archive'; $('archivePanel').classList.toggle('hidden', !archive); $('uploadPanel').classList.toggle('hidden', archive); });
 // Drag-and-drop FBX support for the character stage.
 $('viewport').addEventListener('dragover', e => { e.preventDefault(); $('viewport').style.borderColor = '#b9ef7e'; });
 $('viewport').addEventListener('dragleave', () => { $('viewport').style.borderColor = ''; });
 $('viewport').addEventListener('drop', e => { e.preventDefault(); $('viewport').style.borderColor = ''; const files = (e as DragEvent).dataTransfer?.files; if (!files?.length) return; const f = files[0]; if (f.name.toLowerCase().endsWith('.fbx')) loadCharacter(f); else showToast('Please drop an FBX file.'); });
-
-// Archive catalog: CSV is hosted by the official Studio Galt dataset on Hugging Face.
-type SignRecord = { name: string; group: string; section: string; status: string; folder: string; has_mixamo_fbx: string; date: string };
-let catalog: SignRecord[] = [];
-function parseCSV(text: string): string[][] { const rows: string[][] = []; let row: string[] = [], field = '', quoted = false; for (let i=0;i<text.length;i++) { const c=text[i]; if (quoted) { if (c==='"' && text[i+1]==='"') { field+='"'; i++; } else if (c==='"') quoted=false; else field+=c; } else if (c==='"') quoted=true; else if (c===',') { row.push(field); field=''; } else if (c==='\n') { row.push(field); rows.push(row); row=[]; field=''; } else if (c!=='\r') field+=c; } if (field || row.length) { row.push(field); rows.push(row); } return rows; }
-async function loadCatalog() { const urls = [
-  'https://huggingface.co/datasets/StudioGaltMocap/sign-language-mocap-archive/resolve/main/catalog/catalog.csv',
-  'https://raw.githubusercontent.com/StudioGalt/Sign-Language-Mocap-Archive/main/catalog/catalog.csv'
-];
-  for (const url of urls) { try { const res = await fetch(url); if (!res.ok) continue; const rows = parseCSV(await res.text()); const headers = rows.shift() || []; catalog = rows.map(r => Object.fromEntries(headers.map((h,i)=>[h,r[i] || ''])) as unknown as SignRecord).filter(r => r.name && r.has_mixamo_fbx.toLowerCase() === 'true' && r.status.toLowerCase() === 'current'); $('catalogCount').textContent = `${catalog.length.toLocaleString()} current Mixamo clips`; renderCatalog(); return; } catch (e) { console.warn('Catalog source unavailable', e); } }
-  $('catalogCount').textContent = 'Catalog unavailable'; $('archiveResults').innerHTML = '<div class="empty-list">Could not reach the catalog. You can still upload an archive FBX using the Upload FBX tab.</div>';
-}
-function renderCatalog() { const q = ($('signSearch') as HTMLInputElement).value.trim().toLowerCase(); const matches = catalog.filter(r => `${r.name} ${r.group} ${r.section}`.toLowerCase().includes(q)).slice(0, 60); const root = $('archiveResults'); root.innerHTML = ''; if (!matches.length) { root.innerHTML = '<div class="empty-list">No matching signs found.</div>'; return; } matches.forEach(r => { const b = document.createElement('button'); b.className = 'archive-item'; const n = document.createElement('span'); n.className='sign-name'; n.textContent = r.name + (r.group && r.group !== r.name ? ` · ${r.group}` : ''); const meta = document.createElement('span'); meta.className='sign-meta'; meta.textContent = r.section || r.date; const add = document.createElement('span'); add.className='add-mark'; add.textContent='↓'; b.append(n,meta,add); b.title = `Find Mixamo FBX for ${r.name}`; b.onclick = () => importArchiveSign(r,b); root.append(b); }); }
-async function importArchiveSign(sign: SignRecord, button: HTMLButtonElement) {
-  button.disabled = true; const old = button.querySelector('.add-mark')?.textContent; if (button.querySelector('.add-mark')) button.querySelector('.add-mark')!.textContent = '…';
-  try {
-    const folder = sign.folder.replace(/^\/+|\/+$/g, '');
-    type GitEntry = { name:string; path:string; type:string; download_url:string|null };
-    const queue: Array<{ path:string; depth:number }> = [{ path: folder, depth: 0 }];
-    const candidates: GitEntry[] = [];
-    // Motion folders can contain nested FBX export folders; inspect a few levels only.
-    while (queue.length && queue[0].depth <= 3 && candidates.length < 40) {
-      const current = queue.shift()!;
-      const api = `https://api.github.com/repos/StudioGalt/Sign-Language-Mocap-Archive/contents/${current.path.split('/').map(encodeURIComponent).join('/')}`;
-      const response = await fetch(api, { headers: { Accept: 'application/vnd.github+json' } });
-      if (!response.ok) throw new Error(`GitHub folder lookup failed (${response.status}). Try downloading the Mixamo FBX and use Upload FBX.`);
-      const entries = await response.json() as GitEntry[];
-      for (const entry of entries) {
-        if (entry.type === 'file' && entry.name.toLowerCase().endsWith('.fbx')) candidates.push(entry);
-        else if (entry.type === 'dir' && current.depth < 3) queue.push({ path: entry.path, depth: current.depth + 1 });
-      }
-    }
-    const mixamo = candidates.find(e => /mixamo/i.test(e.name) || /mixamo/i.test(e.path)) || candidates.find(e => /no.?mesh/i.test(e.name) || /no.?mesh/i.test(e.path)) || candidates[0];
-    if (!mixamo?.download_url) throw new Error('No FBX file found in this sign folder. Download its Mixamo FBX manually and use Upload FBX.');
-    const fileResponse = await fetch(mixamo.download_url); if (!fileResponse.ok) throw new Error('Could not download FBX from GitHub.');
-    const blob = await fileResponse.blob(); const file = new File([blob], mixamo.name, { type: 'application/octet-stream' });
-    await loadAnimationFile(file);
-  } catch (err) { console.error(err); showToast(err instanceof Error ? err.message : 'Could not import archive clip.'); }
-  finally { button.disabled = false; if (button.querySelector('.add-mark')) button.querySelector('.add-mark')!.textContent = old || '↓'; }
-}
-$('signSearch').addEventListener('input', renderCatalog);
-void loadCatalog();
